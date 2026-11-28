@@ -50,7 +50,18 @@ const OVERPASS = [
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
 ];
 async function fetchPeaks(lat, lon) {
-  const q = `[out:json][timeout:90];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
+  // 同じ地域は端末に保存した結果を使い、APIへの連続アクセスを避ける（429対策）
+  const key = `peaks:${lat.toFixed(1)},${lon.toFixed(1)}:${RADIUS_M}`;
+  try {
+    const hit = JSON.parse(localStorage.getItem(key) || "null");
+    if (hit && Date.now() - hit.t < 7 * 864e5) return hit.peaks;
+  } catch (_) {}
+  const peaks = await fetchPeaksRemote(lat, lon);
+  try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), peaks })); } catch (_) {}
+  return peaks;
+}
+async function fetchPeaksRemote(lat, lon) {
+  const q =`[out:json][timeout:90];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
   const errors = [];
   for (const [i, url] of OVERPASS.entries()) {   // 失敗したら次のミラーへ
     $("status").textContent = `山データ取得中… (${i + 1}/${OVERPASS.length}: ${new URL(url).host})`;
@@ -61,6 +72,7 @@ async function fetchPeaks(lat, lon) {
         method: "POST", body: "data=" + encodeURIComponent(q), signal: ctrl.signal
       });
       clearTimeout(timer);
+      if (res.status === 429) throw new Error("429（アクセス制限中・1〜2分待ってから再試行）");
       if (!res.ok) throw new Error("HTTP " + res.status);
       const json = await res.json();
       return json.elements.map(parsePeak);
