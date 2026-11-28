@@ -43,44 +43,17 @@ function bearing(lat1, lon1, lat2, lon2) {       // 方位(0=北, 時計回り)
 }
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
 
-// 信頼できるソース: OpenStreetMap (Overpass API) の natural=peak
-const OVERPASS = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
-];
-async function fetchPeaks(lat, lon) {
-  // 同じ地域は端末に保存した結果を使い、APIへの連続アクセスを避ける（429対策）
-  const key = `peaks:${lat.toFixed(1)},${lon.toFixed(1)}:${RADIUS_M}`;
-  try {
-    const hit = JSON.parse(localStorage.getItem(key) || "null");
-    if (hit && Date.now() - hit.t < 7 * 864e5) return hit.peaks;
-  } catch (_) {}
-  const peaks = await fetchPeaksRemote(lat, lon);
-  try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), peaks })); } catch (_) {}
-  return peaks;
-}
-async function fetchPeaksRemote(lat, lon) {
-  const q =`[out:json][timeout:90];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
-  const errors = [];
-  for (const [i, url] of OVERPASS.entries()) {   // 失敗したら次のミラーへ
-    $("status").textContent = `山データ取得中… (${i + 1}/${OVERPASS.length}: ${new URL(url).host})`;
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 100000);
-      const res = await fetch(url, {
-        method: "POST", body: "data=" + encodeURIComponent(q), signal: ctrl.signal
-      });
-      clearTimeout(timer);
-      if (res.status === 429) throw new Error("429（アクセス制限中・1〜2分待ってから再試行）");
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const json = await res.json();
-      return json.elements.map(parsePeak);
-    } catch (e) {
-      errors.push(new URL(url).host + ": " + (e.name === "AbortError" ? "タイムアウト" : e.message));
-    }
+// 山データ: OpenStreetMap (ODbL) から書き出した peaks.json（長野県）を読み込む。
+// 外部APIは使わないので、429やサーバー混雑の影響を受けない。
+let peaksCache = null;
+async function fetchPeaks() {
+  if (!peaksCache) {
+    const res = await fetch("peaks.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error("peaks.json の読み込みに失敗 (" + res.status + ")");
+    const json = await res.json();
+    peaksCache = json.elements.filter(e => e.tags && e.tags.name).map(parsePeak);
   }
-  throw new Error(errors.join(" / "));
+  return peaksCache;
 }
 function parsePeak(e) {
   return {

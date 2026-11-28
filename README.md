@@ -8,7 +8,7 @@
 
 1. **位置**: スマホのGPS（`navigator.geolocation`）で現在地と標高を取得
 2. **向き**: 方位センサー（`deviceorientation`）で撮影方向と端末の傾き（仰角）を取得
-3. **山名データ**: OpenStreetMap の Overpass API から、現在地周辺80km以内の `natural=peak`（山頂）を取得
+3. **山名データ**: `peaks.json`（OpenStreetMap の `natural=peak` を長野県範囲で書き出したもの、2478件）を読み込み、現在地周辺80km以内の山を使う。外部APIは使わない
 4. **描画**: 各山の方位・仰角を計算し、カメラ映像の上に山名・標高・距離を表示
    - 地球の曲率による見かけの低下を補正
    - 画角（横60°）の外にある山は描かない
