@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>山の写真 - 山名オーバーレイ</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+  #ov{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+  #panel{position:fixed;left:0;right:0;bottom:0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));
+         background:linear-gradient(transparent,rgba(0,0,0,.75));font-size:13px;line-height:1.5}
+  button{font-size:16px;padding:10px 16px;border:0;border-radius:8px;background:#fff;color:#000;margin-right:6px}
+  #status{opacity:.85;margin-top:6px}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="ov"></canvas>
+<div id="panel">
+  <button id="start">開始（カメラ・センサー許可）</button>
+  <button id="reload">山データ再取得</button>
+  <div id="status">未開始</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const R = 6371000;                 // 地球半径(m)
+const HFOV = 60;                   // 横方向の画角(度)。機種により要調整
+const RADIUS_M = 30000;            // 検索半径
+let pos = null, heading = null, pitch = 0, peaks = [], lastFetchPos = null;
+
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+function dist(lat1, lon1, lat2, lon2) {          // ハーサイン距離(m)
+  const dφ = rad(lat2 - lat1), dλ = rad(lon2 - lon1);
+  const a = Math.sin(dφ/2)**2 + Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dλ/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+function bearing(lat1, lon1, lat2, lon2) {       // 方位(0=北, 時計回り)
+  const dλ = rad(lon2 - lon1), φ1 = rad(lat1), φ2 = rad(lat2);
+  return (deg(Math.atan2(Math.sin(dλ)*Math.cos(φ2),
+          Math.cos(φ1)*Math.sin(φ2) - Math.sin(φ1)*Math.cos(φ2)*Math.cos(dλ))) + 360) % 360;
+}
+const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+
+// 信頼できるソース: OpenStreetMap (Overpass API) の natural=peak
+async function fetchPeaks(lat, lon) {
+  const q = `[out:json][timeout:25];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
+  const res = await fetch("https://overpass-api.de/api/interpreter", {
+    method: "POST", body: "data=" + encodeURIComponent(q)
+  });
+  if (!res.ok) throw new Error("Overpass " + res.status);
+  const json = await res.json();
+  return json.elements.map(e => ({
+    name: e.tags.name || e.tags["name:ja"] || e.tags["name:en"] || "(無名)",
+    ele: e.tags.ele ? parseFloat(e.tags.ele) : null,
+    lat: e.lat, lon: e.lon
+  }));
+}
+
+function onPos(p) {
+  pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude ?? 0 };
+  if (!lastFetchPos || dist(lastFetchPos.lat, lastFetchPos.lon, pos.lat, pos.lon) > 3000) refreshPeaks();
+}
+async function refreshPeaks() {
+  if (!pos) return;
+  try {
+    $("status").textContent = "山データ取得中…";
+    peaks = await fetchPeaks(pos.lat, pos.lon);
+    lastFetchPos = { ...pos };
+    $("status").textContent = `山 ${peaks.length} 件（半径${RADIUS_M/1000}km）`;
+  } catch (e) { $("status").textContent = "取得失敗: " + e.message; }
+}
+
+function onOrient(e) {
+  // iOS は webkitCompassHeading が真北基準の方位を持つ
+  if (e.webkitCompassHeading != null) heading = e.webkitCompassHeading;
+  else if (e.alpha != null) heading = (360 - e.alpha) % 360;
+  // beta: 端末を立てた状態で約90。カメラが水平を向くとき0になるよう換算
+  if (e.beta != null) pitch = e.beta - 90;
+}
+
+function draw() {
+  const c = $("ov"), W = innerWidth, H = innerHeight;
+  c.width = W * devicePixelRatio; c.height = H * devicePixelRatio;
+  const g = c.getContext("2d"); g.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  g.clearRect(0, 0, W, H);
+  if (pos && heading != null) {
+    const vfov = HFOV * H / W;                    // 縦画角(近似)
+    const list = [];
+    for (const k of peaks) {
+      const d = dist(pos.lat, pos.lon, k.lat, k.lon);
+      if (d < 50) continue;
+      const b = bearing(pos.lat, pos.lon, k.lat, k.lon);
+      const dx = angDiff(b, heading);
+      if (Math.abs(dx) > HFOV/2 + 5) continue;   // 画面外は描かない
+      // 地球の曲率による見かけの低下を補正
+      const drop = d*d / (2*R);
+      const elev = k.ele == null ? null : deg(Math.atan2(k.ele - drop - pos.alt, d));
+      list.push({ ...k, d, dx, elev });
+    }
+    list.sort((a, b) => b.d - a.d);                // 遠い山から描いて近い山を前面に
+    for (const p of list) {
+      const x = W/2 + (p.dx / (HFOV/2)) * (W/2);
+      const y = p.elev == null ? H*0.4
+              : H/2 - ((p.elev - pitch) / (vfov/2)) * (H/2);
+      if (y < -20 || y > H + 20) continue;
+      g.fillStyle = "#ffd54a"; g.beginPath(); g.arc(x, y, 4, 0, Math.PI*2); g.fill();
+      const label = `${p.name}${p.ele ? " " + p.ele + "m" : ""} ${(p.d/1000).toFixed(1)}km`;
+      g.font = "bold 14px system-ui"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,.8)";
+      g.strokeText(label, x + 8, y - 6); g.fillStyle = "#fff"; g.fillText(label, x + 8, y - 6);
+    }
+    $("status").textContent = `方位 ${heading.toFixed(0)}° / 仰角 ${pitch.toFixed(0)}° / 表示 ${list.length}件`;
+  }
+  requestAnimationFrame(draw);
+}
+
+$("start").onclick = async () => {
+  try {
+    // iOS: 方位センサーは許可が必要
+    if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== "granted") throw new Error("方位センサーが拒否されました");
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } }, audio: false
+    });
+    $("cam").srcObject = stream;
+    addEventListener("deviceorientationabsolute", onOrient, true);
+    addEventListener("deviceorientation", onOrient, true);
+    navigator.geolocation.watchPosition(onPos,
+      e => $("status").textContent = "位置取得失敗: " + e.message,
+      { enableHighAccuracy: true, maximumAge: 2000 });
+    $("start").style.display = "none";
+    requestAnimationFrame(draw);
+  } catch (e) { $("status").textContent = "開始できません: " + e.message; }
+};
+$("reload").onclick = refreshPeaks;
+</script>
+</body>
+</html>
