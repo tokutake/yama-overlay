@@ -50,13 +50,13 @@ const OVERPASS = [
   "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
 ];
 async function fetchPeaks(lat, lon) {
-  const q = `[out:json][timeout:25];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
+  const q = `[out:json][timeout:90];node["natural"="peak"](around:${RADIUS_M},${lat},${lon});out body;`;
   const errors = [];
   for (const [i, url] of OVERPASS.entries()) {   // 失敗したら次のミラーへ
     $("status").textContent = `山データ取得中… (${i + 1}/${OVERPASS.length}: ${new URL(url).host})`;
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const timer = setTimeout(() => ctrl.abort(), 100000);
       const res = await fetch(url, {
         method: "POST", body: "data=" + encodeURIComponent(q), signal: ctrl.signal
       });
