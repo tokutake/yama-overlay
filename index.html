@@ -181,21 +181,26 @@ function draw() {
       const elev = k.ele == null ? null : deg(Math.atan2(k.ele - drop - pos.alt, d));
       list.push({ ...k, d, dx, elev });
     }
-    list.sort((a, b) => b.d - a.d);                // 遠い山から描いて近い山を前面に
-    let shown = 0;
+    // 高い山（同じなら近い山）を優先してラベルを置き、既存ラベルと重なるものは省く
+    list.sort((a, b) => (b.ele ?? -1) - (a.ele ?? -1) || a.d - b.d);
+    g.font = "bold 14px system-ui"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,.8)";
+    const boxes = [];
+    let shown = 0, hidden = 0;
     for (const p of list) {
+      if (p.elev == null) { hidden++; continue; } // 標高不明の山は位置が決まらないので出さない
       const x = W/2 + (p.dx / (HFOV/2)) * (W/2);
-      const y = p.elev == null ? H*0.4
-              : H/2 - ((p.elev - pitch) / (vfov/2)) * (H/2);
+      const y = H/2 - ((p.elev - pitch) / (vfov/2)) * (H/2);
       if (y < -20 || y > H + 20) continue;
-      shown++;
+      const label = `${p.name} ${p.ele}m ${(p.d/1000).toFixed(1)}km`;
+      const w = g.measureText(label).width;
+      const box = { l: x - 5, r: x + 10 + w, t: y - 22, b: y + 5 };
+      if (boxes.some(o => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) { hidden++; continue; }
+      boxes.push(box); shown++;
       g.fillStyle = "#ffd54a"; g.beginPath(); g.arc(x, y, 4, 0, Math.PI*2); g.fill();
-      const label = `${p.name}${p.ele ? " " + p.ele + "m" : ""} ${(p.d/1000).toFixed(1)}km`;
-      g.font = "bold 14px system-ui"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,.8)";
       g.strokeText(label, x + 8, y - 6); g.fillStyle = "#fff"; g.fillText(label, x + 8, y - 6);
     }
     $("info").textContent = `方位 ${heading.toFixed(0)}°${headingAbs ? "" : "(相対値・北基準でない)"}` +
-      ` / 仰角 ${pitch.toFixed(0)}° / 表示 ${shown}件`;
+      ` / 仰角 ${pitch.toFixed(0)}° / 表示 ${shown}件` + (hidden ? `（重なり等で${hidden}件省略）` : "");
   } else if (pos) {
     $("info").textContent = "方位センサーの値を待っています…（端末を動かしてください）";
   }
