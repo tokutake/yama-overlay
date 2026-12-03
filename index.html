@@ -6,17 +6,17 @@
 <title>山の写真 - 山名オーバーレイ</title>
 <style>
   html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
-  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-  #ov{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-  #panel{position:fixed;left:0;right:0;bottom:0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));
+  #cam{position:fixed;inset:0;z-index:0;width:100%;height:100%;object-fit:cover}
+  #ov{position:fixed;inset:0;z-index:1;width:100%;height:100%;pointer-events:none}
+  #panel{position:fixed;z-index:2;left:0;right:0;bottom:0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));
          background:linear-gradient(transparent,rgba(0,0,0,.75));font-size:13px;line-height:1.5}
   button{font-size:16px;padding:10px 16px;border:0;border-radius:8px;background:#fff;color:#000;margin-right:6px}
   button:disabled{opacity:.5}
   #status,#geo{opacity:.85;margin-top:6px}
-  #shutter{position:fixed;right:18px;bottom:calc(170px + env(safe-area-inset-bottom));width:68px;height:68px;
+  #shutter{position:fixed;z-index:3;right:18px;bottom:calc(170px + env(safe-area-inset-bottom));width:68px;height:68px;
            border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.35);padding:0;margin:0;display:none}
   #shutter:active{background:rgba(255,255,255,.8)}
-  #thumb{position:fixed;left:14px;bottom:calc(170px + env(safe-area-inset-bottom));width:64px;height:64px;
+  #thumb{position:fixed;z-index:3;left:14px;bottom:calc(170px + env(safe-area-inset-bottom));width:64px;height:64px;
          object-fit:cover;border:2px solid #fff;border-radius:6px;display:none}
 </style>
 </head>
@@ -35,9 +35,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const R = 6371000;                 // 地球半径(m)
-const HFOV = 60;                   // 横方向の画角(度)。機種により要調整
+const CAM_FOV_LONG = 67;           // カメラ映像の長辺方向の画角(度)。スマホ標準カメラ(26mm相当)で約67°
 const RADIUS_M = 80000;            // 検索半径（遠くの山も見えるよう広げる）
-let pos = null, heading = null, headingAbs = false, pitch = 0, peaks = [], lastFetchPos = null;
+let pos = null, orient = null, compassOffset = null, peaks = [], lastFetchPos = null;
 let allPeaks = null, loading = false, gotAbsEvent = false, camReady = false;
 
 const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
@@ -106,6 +106,11 @@ function onGeoErr(e) {
   $("geo").textContent = "位置取得失敗: " + reason;
 }
 function startGeo() {
+  if (Q.has("lat") && Q.has("lon")) {                // URL で位置を固定（テスト・デモ用）
+    onPos({ coords: { latitude: +Q.get("lat"), longitude: +Q.get("lon"),
+                      altitude: Q.has("alt") ? +Q.get("alt") : null, accuracy: 0 } });
+    $("geo").textContent += "（URL指定の位置）"; return;
+  }
   if (!("geolocation" in navigator)) { $("geo").textContent = "このブラウザは位置情報に対応していません"; return; }
   $("geo").textContent = "位置情報を取得中…";
   // まず精度の低い測位で素早く位置を得てから、高精度の継続測位に切り替える
@@ -116,18 +121,73 @@ function startGeo() {
 }
 
 // ---- 方位センサー ----
+// alpha/beta/gamma から端末の回転行列（端末座標→東・北・上）を作り、カメラ（端末の背面 = -z）が
+// どこを向いているかを求める。縦持ち・横持ち・傾きのどれでも正しく計算できる。
 function onOrient(e, isAbsEvent) {
   if (isAbsEvent) gotAbsEvent = true;
-  if (e.webkitCompassHeading != null) {          // iOS: 真北基準の方位
-    heading = e.webkitCompassHeading; headingAbs = true;
-  } else if (e.alpha != null) {
-    // Android: deviceorientationabsolute が来ていれば、相対値の deviceorientation では上書きしない
-    if (!isAbsEvent && gotAbsEvent) { /* skip */ }
-    else { heading = (360 - e.alpha) % 360; headingAbs = isAbsEvent || e.absolute === true; }
-  }
-  // beta: 端末を立てた状態で約90。カメラが水平を向くとき0になるよう換算
-  if (e.beta != null && (isAbsEvent || !gotAbsEvent || e.webkitCompassHeading != null)) pitch = e.beta - 90;
+  // Android: deviceorientationabsolute が来ていれば、相対値の deviceorientation は使わない
+  if (!isAbsEvent && gotAbsEvent && e.webkitCompassHeading == null) return;
+  if (e.alpha == null || e.beta == null || e.gamma == null) return;
+  orient = { a: e.alpha, b: e.beta, g: e.gamma,
+             compass: e.webkitCompassHeading ?? null,                 // iOS: 真北基準の方位
+             abs: isAbsEvent || e.absolute === true || e.webkitCompassHeading != null };
 }
+function rotMatrix(a, b, g) {                       // W3C DeviceOrientation の Z-X'-Y'' 回転
+  const ca = Math.cos(rad(a)), sa = Math.sin(rad(a)), cb = Math.cos(rad(b)), sb = Math.sin(rad(b));
+  const cg = Math.cos(rad(g)), sg = Math.sin(rad(g));
+  return [[ca*cg - sa*sb*sg, -cb*sa, ca*sg + cg*sa*sb],
+          [cg*sa + ca*sb*sg,  ca*cb, sa*sg - ca*cg*sb],
+          [-cb*sg,            sb,    cb*cg]];
+}
+const col = (M, i) => [M[0][i], M[1][i], M[2][i]];
+const dot = (u, v) => u[0]*v[0] + u[1]*v[1] + u[2]*v[2];
+const cross = (u, v) => [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+function screenAngle() {
+  const a = (screen.orientation && typeof screen.orientation.angle === "number") ? screen.orientation.angle
+          : (typeof window.orientation === "number" ? window.orientation : 0);
+  return ((a % 360) + 360) % 360;
+}
+// URL で姿勢を固定できる（テスト・デモ用）: ?lat=36.2386&lon=137.9689&alt=590&heading=280&pitch=2
+const Q = new URLSearchParams(location.search);
+// ?demo: 松本城から常念岳方面を向いた状態を再現（長野県外でも表示確認できる）
+if (Q.has("demo")) for (const [k, v] of Object.entries({ lat: 36.2386, lon: 137.9689, alt: 590, heading: 283, pitch: 3 }))
+  if (!Q.has(k)) Q.set(k, v);
+const fixedPose = Q.has("heading") ? { az: +Q.get("heading"), el: +(Q.get("pitch") || 0) } : null;
+// カメラの向き: fwd(前), right(画面の右), up(画面の上) を東・北・上の座標で返す
+function cameraPose() {
+  if (fixedPose) {
+    const az = rad(fixedPose.az), el = rad(fixedPose.el);
+    const fwd = [Math.sin(az)*Math.cos(el), Math.cos(az)*Math.cos(el), Math.sin(el)];
+    const right = [Math.cos(az), -Math.sin(az), 0];
+    return { fwd, right, up: cross(right, fwd), offset: 0, abs: true };
+  }
+  if (!orient) return null;
+  const M = rotMatrix(orient.a, orient.b, orient.g);
+  const X = col(M, 0), Y = col(M, 1), Z = col(M, 2);
+  const t = rad(screenAngle()), c = Math.cos(t), s = Math.sin(t);
+  const fwd = Z.map(v => -v);
+  const right = X.map((v, i) => v*c - Y[i]*s);       // 画面の向き（横持ち）に合わせて軸を回す
+  const up = X.map((v, i) => v*s + Y[i]*c);
+  // iOS の alpha は基準がばらばらなので、webkitCompassHeading（真北基準）とのずれを補正する
+  let offset = 0;
+  if (orient.compass != null) {
+    if (Math.abs(fwd[2]) < 0.8 || compassOffset == null) {  // 真上・真下を向いているときは更新しない
+      compassOffset = orient.compass - deg(Math.atan2(fwd[0], fwd[1]));
+    }
+    offset = compassOffset;
+  }
+  return { fwd, right, up, offset, abs: orient.abs };
+}
+// 画面上の焦点距離(px)。映像は object-fit:cover で拡大表示されるので、その倍率も掛ける
+function focalPx(W, H) {
+  const v = $("cam"), k = 1 / Math.tan(rad(CAM_FOV_LONG / 2));
+  if (v.videoWidth && v.videoHeight) {
+    const s = Math.max(W / v.videoWidth, H / v.videoHeight);
+    return Math.max(v.videoWidth, v.videoHeight) / 2 * k * s;
+  }
+  return Math.max(W, H) / 2 * k;
+}
+
 async function startOrientation() {
   if (typeof DeviceOrientationEvent === "undefined") { msg.push("方位センサー非対応"); return; }
   if (typeof DeviceOrientationEvent.requestPermission === "function") {
@@ -147,12 +207,21 @@ async function startCamera() {
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    // 解像度は指定しない（縦横比を指定するとブラウザが映像を切り抜き、画角が狭くなって山の位置がずれる）
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
   } catch (e) {
     try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
     catch (e2) { msg.push("カメラを起動できません: " + (e2.name === "NotAllowedError" ? "許可されていません" : e2.message)); return; }
   }
+  // センサー本来の縦横比のまま解像度だけ上げる（写真用）。切り抜きが起きないので画角も保たれる
+  const track = stream.getVideoTracks()[0];
+  try {
+    const cap = track.getCapabilities ? track.getCapabilities() : {};
+    if (cap.width && cap.height && cap.width.max && cap.height.max) {
+      const w = Math.min(cap.width.max, 1920), h = Math.round(w * cap.height.max / cap.width.max);
+      await track.applyConstraints({ width: { ideal: w }, height: { ideal: h } });
+    }
+  } catch (e) { /* 既定の解像度のまま使う */ }
   const v = $("cam");
   v.srcObject = stream;
   try { await v.play(); } catch (e) { /* autoplay 属性に任せる */ }
@@ -167,43 +236,52 @@ function draw() {
   }
   const g = c.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0);
   g.clearRect(0, 0, W, H);
-  if (pos && heading != null) {
-    const vfov = HFOV * H / W;                    // 縦画角(近似)
+  const pose = cameraPose();
+  const dbg = { peaks: peaks.length, noEle: 0, front: 0, onScreen: 0, shown: 0, labels: [] };
+  if (pos && pose) {
+    const f = focalPx(W, H);
     const list = [];
     for (const k of peaks) {
+      if (k.ele == null) { dbg.noEle++; continue; } // 標高不明の山は高さが決まらないので出さない
       const d = dist(pos.lat, pos.lon, k.lat, k.lon);
       if (d < 50) continue;
-      const b = bearing(pos.lat, pos.lon, k.lat, k.lon);
-      const dx = angDiff(b, heading);
-      if (Math.abs(dx) > HFOV/2 + 5) continue;   // 画面外は描かない
-      // 地球の曲率による見かけの低下を補正
-      const drop = d*d / (2*R);
-      const elev = k.ele == null ? null : deg(Math.atan2(k.ele - drop - pos.alt, d));
-      list.push({ ...k, d, dx, elev });
+      const b = rad(bearing(pos.lat, pos.lon, k.lat, k.lon) - pose.offset);
+      const drop = d*d / (2*R);                    // 地球の曲率による見かけの低下
+      const e = Math.atan2(k.ele - drop - pos.alt, d);
+      const v = [Math.sin(b)*Math.cos(e), Math.cos(b)*Math.cos(e), Math.sin(e)];
+      const z = dot(v, pose.fwd);
+      if (z < 0.1) continue;                         // カメラの後ろ側
+      dbg.front++;
+      const x = W/2 + dot(v, pose.right) / z * f, y = H/2 - dot(v, pose.up) / z * f;
+      if (x < -10 || x > W + 10 || y < -10 || y > H + 10) continue;
+      dbg.onScreen++;
+      list.push({ ...k, d, x, y });
     }
     // 高い山（同じなら近い山）を優先してラベルを置き、既存ラベルと重なるものは省く
-    list.sort((a, b) => (b.ele ?? -1) - (a.ele ?? -1) || a.d - b.d);
+    list.sort((a, b) => b.ele - a.ele || a.d - b.d);
     g.font = "bold 14px system-ui"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,.8)";
     const boxes = [];
-    let shown = 0, hidden = 0;
     for (const p of list) {
-      if (p.elev == null) { hidden++; continue; } // 標高不明の山は位置が決まらないので出さない
-      const x = W/2 + (p.dx / (HFOV/2)) * (W/2);
-      const y = H/2 - ((p.elev - pitch) / (vfov/2)) * (H/2);
-      if (y < -20 || y > H + 20) continue;
       const label = `${p.name} ${p.ele}m ${(p.d/1000).toFixed(1)}km`;
       const w = g.measureText(label).width;
-      const box = { l: x - 5, r: x + 10 + w, t: y - 22, b: y + 5 };
-      if (boxes.some(o => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) { hidden++; continue; }
-      boxes.push(box); shown++;
-      g.fillStyle = "#ffd54a"; g.beginPath(); g.arc(x, y, 4, 0, Math.PI*2); g.fill();
-      g.strokeText(label, x + 8, y - 6); g.fillStyle = "#fff"; g.fillText(label, x + 8, y - 6);
+      const lx = Math.min(p.x + 8, W - w - 4);       // 右端で切れないよう寄せる
+      const box = { l: Math.min(p.x - 5, lx), r: lx + w + 2, t: p.y - 22, b: p.y + 5 };
+      if (boxes.some(o => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue;
+      boxes.push(box); dbg.shown++; dbg.labels.push({ name: p.name, x: p.x, y: p.y });
+      g.fillStyle = "#ffd54a"; g.beginPath(); g.arc(p.x, p.y, 4, 0, Math.PI*2); g.fill();
+      g.strokeText(label, lx, p.y - 6); g.fillStyle = "#fff"; g.fillText(label, lx, p.y - 6);
     }
-    $("info").textContent = `方位 ${heading.toFixed(0)}°${headingAbs ? "" : "(相対値・北基準でない)"}` +
-      ` / 仰角 ${pitch.toFixed(0)}° / 表示 ${shown}件` + (hidden ? `（重なり等で${hidden}件省略）` : "");
+    const az = (deg(Math.atan2(pose.fwd[0], pose.fwd[1])) + pose.offset + 720) % 360;
+    const el = deg(Math.asin(Math.max(-1, Math.min(1, pose.fwd[2]))));
+    dbg.az = az; dbg.el = el;
+    $("info").textContent = `向き ${az.toFixed(0)}°${pose.abs ? "" : "(相対値・北基準でない)"} 仰角 ${el.toFixed(0)}°` +
+      ` | 半径内${dbg.peaks} 前方${dbg.front} 画面内${dbg.onScreen} 表示${dbg.shown}` +
+      (dbg.peaks === 0 ? " ※周辺に山データなし（収録は長野県のみ）" :
+       dbg.front > 0 && dbg.onScreen === 0 ? " ※山が画面外。端末を水平に構えてください" : "");
   } else if (pos) {
     $("info").textContent = "方位センサーの値を待っています…（端末を動かしてください）";
   }
+  window.__overlay = dbg;                            // テスト用
   requestAnimationFrame(draw);
 }
 
