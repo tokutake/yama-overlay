@@ -65,7 +65,8 @@ function serve(root, port) {
 
 async function runScenario(sc, port) {
   const [vw, vh] = sc.video;
-  const VIEW = { ...BASE, el: sc.el ?? BASE.el, roll: sc.roll ?? 0 };
+  const VIEW = { ...BASE, ...(sc.view || {}), roll: sc.roll ?? 0 };
+  if (sc.el != null) VIEW.el = sc.el;
   const y4m = path.join(OUT, `scene-${sc.name}.y4m`);
   const ref = JSON.parse(execFileSync('python3', ['-I', path.join(__dirname, 'reference.py'),
     VIEW.lat, VIEW.lon, VIEW.alt, VIEW.az, VIEW.el, sc.w, sc.h, vw, vh, y4m, VIEW.roll].map(String))).peaks;
