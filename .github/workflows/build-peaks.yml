@@ -21,4 +21,5 @@ jobs:
           git add data/peaks
           git diff --cached --quiet && exit 0
           git commit -m "Update Japan peak data from OpenStreetMap"
-          git push
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
