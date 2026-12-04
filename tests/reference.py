@@ -52,21 +52,17 @@ def camera(az, el, roll=0.0):
 
 def project_all(lat, lon, alt, az, el, w, h, roll=0.0):
     """Project every named peak with an elevation into an image of size w x h (pinhole)."""
-    data = json.load(open(os.path.join(HERE, "..", "peaks.json")))
+    import glob
+    rows = []
+    for f in glob.glob(os.path.join(HERE, "..", "data", "peaks", "*_*.json")):
+        rows += json.load(open(f, encoding="utf-8"))
     o = ecef(lat, lon, alt)
     E, N, U = enu_basis(lat, lon)
     fwd, right, up = camera(az, el, roll)
     f = max(w, h) / 2 / math.tan(math.radians(CAM_FOV_LONG / 2))
     out = []
-    for p in data["elements"]:
-        t = p.get("tags", {})
-        name = t.get("name") or t.get("name:ja")
-        if not name or "ele" not in t:
-            continue
-        try:
-            ele = float(t["ele"])
-        except ValueError:
-            continue
+    for name, ele, plat, plon in rows:
+        p = {"lat": plat, "lon": plon}
         q = ecef(p["lat"], p["lon"], ele)
         d = tuple(qi - oi for qi, oi in zip(q, o))
         v = (dot(d, E), dot(d, N), dot(d, U))  # ENU vector to the summit

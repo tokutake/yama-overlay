@@ -1,0 +1,24 @@
+name: Build peak data (Japan)
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/build_peaks.py, .github/workflows/build-peaks.yml]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python tools/build_peaks.py
+      - name: Commit data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
+          git add data/peaks
+          git diff --cached --quiet && exit 0
+          git commit -m "Update Japan peak data from OpenStreetMap"
+          git push

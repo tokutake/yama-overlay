@@ -8,7 +8,7 @@
 
 1. **位置**: スマホのGPS（`navigator.geolocation`）で現在地と標高を取得
 2. **向き**: 方位センサー（`deviceorientation`）の3軸（alpha/beta/gamma）から端末の回転行列を作り、カメラ（端末の背面）が向いている方位・仰角・傾きを計算。縦持ち・横持ちどちらでも動く。iPhone は `webkitCompassHeading` で真北に合わせる
-3. **山名データ**: `peaks.json`（OpenStreetMap の `natural=peak` を長野県範囲で書き出したもの、2478件）を読み込み、現在地周辺80km以内の山を使う。外部APIは使わない
+3. **山名データ**: `data/peaks/`（OpenStreetMap の `natural=peak` / `natural=volcano` を日本全国分書き出し、緯度経度1°ごとのタイルに分けたもの）から、現在地周辺のタイルだけ読み込み、80km以内の山を使う。外部APIは使わない
 4. **描画**: 各山の方位・仰角を計算し、カメラ映像の上に山名・標高・距離を表示
    - 地球の曲率による見かけの低下を補正
    - カメラ映像の画角（長辺67°）からピンホールカメラとして画面上の位置を計算
@@ -37,6 +37,10 @@
 - `?demo` … 松本城から常念岳・穂高方面を向いた状態を再現（GPS・方位センサーを使わない）。長野県外でも表示を確認できる
   - 例: https://tokutake.github.io/yama-overlay/?demo
 - `?lat=…&lon=…&alt=…` … 位置を固定。`&heading=…&pitch=…` を付けると向きも固定
+
+## 山データの更新
+
+`tools/build_peaks.py` が Overpass API から日本全国の山（名前と標高があるもの）を取得し、`data/peaks/` を作り直します。GitHub Actions の「Build peak data (Japan)」（`.github/workflows/build-peaks.yml`）を手動実行すると、取得してそのままコミットします。
 
 ## テスト
 

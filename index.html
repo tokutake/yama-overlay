@@ -38,7 +38,7 @@ const R = 6371000;                 // 地球半径(m)
 const CAM_FOV_LONG = 67;           // カメラ映像の長辺方向の画角(度)。スマホ標準カメラ(26mm相当)で約67°
 const RADIUS_M = 80000;            // 検索半径（遠くの山も見えるよう広げる）
 let pos = null, orient = null, compassOffset = null, peaks = [], lastFetchPos = null;
-let allPeaks = null, loading = false, gotAbsEvent = false, camReady = false;
+let loading = false, gotAbsEvent = false, camReady = false;
 
 const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 function dist(lat1, lon1, lat2, lon2) {          // ハーサイン距離(m)
@@ -57,20 +57,28 @@ let mainStatus = "";
 const setStatus = t => { mainStatus = t; $("status").textContent = [t, ...msg].filter(Boolean).join(" / "); };
 
 // ---- 山データ ----
-// OpenStreetMap (ODbL) から書き出した peaks.json（長野県）を読み込む。外部APIは使わない。
-async function loadAllPeaks() {
-  if (!allPeaks) {
-    const res = await fetch("peaks.json", { cache: "no-cache" });
-    if (!res.ok) throw new Error("peaks.json の読み込みに失敗 (" + res.status + ")");
-    const json = await res.json();
-    allPeaks = json.elements.filter(e => e.tags && (e.tags.name || e.tags["name:ja"]) && e.lat != null)
-      .map(e => ({
-        name: e.tags.name || e.tags["name:ja"],
-        ele: e.tags.ele ? parseFloat(e.tags.ele) : null,
-        lat: e.lat, lon: e.lon
-      }));
-  }
-  return allPeaks;
+// OpenStreetMap (ODbL) から書き出した全国の山データ（data/peaks/ に緯度経度1°ごとのタイル）を、
+// 現在地の周辺だけ読み込む。外部APIは使わない。作り方は tools/build_peaks.py
+let peakIndex = null;
+const tileCache = {};
+async function getJSON(url) {
+  const res = await fetch(url, { cache: "no-cache" });
+  if (!res.ok) throw new Error(url + " の読み込みに失敗 (" + res.status + ")");
+  return res.json();
+}
+async function loadPeaksNear(lat, lon) {
+  if (!peakIndex) peakIndex = await getJSON("data/peaks/index.json");
+  const dLat = RADIUS_M / 111000, dLon = dLat / Math.max(0.1, Math.cos(rad(lat)));
+  const keys = [];
+  for (let y = Math.floor(lat - dLat); y <= Math.floor(lat + dLat); y++)
+    for (let x = Math.floor(lon - dLon); x <= Math.floor(lon + dLon); x++)
+      if (peakIndex.tiles[`${y}_${x}`]) keys.push(`${y}_${x}`);
+  const tiles = await Promise.all(keys.map(async k => {
+    if (!tileCache[k]) tileCache[k] = (await getJSON(`data/peaks/${k}.json`))
+      .map(([name, ele, lat, lon]) => ({ name, ele, lat, lon }));
+    return tileCache[k];
+  }));
+  return tiles.flat();
 }
 async function refreshPeaks() {
   if (!pos) { setStatus("位置がまだ取得できていません"); return; }
@@ -78,12 +86,12 @@ async function refreshPeaks() {
   loading = true;
   try {
     setStatus("山データ読み込み中…");
-    const all = await loadAllPeaks();
     const here = { ...pos };
+    const all = await loadPeaksNear(here.lat, here.lon);
     peaks = all.filter(k => dist(here.lat, here.lon, k.lat, k.lon) <= RADIUS_M);
     lastFetchPos = here;
     setStatus(`山 ${peaks.length} 件（半径${RADIUS_M/1000}km）` +
-              (peaks.length === 0 ? "：周辺に山データがありません（収録は長野県のみ）" : ""));
+              (peaks.length === 0 ? "：周辺80km以内に山データがありません" : ""));
   } catch (e) { setStatus("山データ取得失敗: " + e.message); }
   finally { loading = false; }
 }
@@ -149,7 +157,7 @@ function screenAngle() {
 }
 // URL で姿勢を固定できる（テスト・デモ用）: ?lat=36.2386&lon=137.9689&alt=590&heading=280&pitch=2
 const Q = new URLSearchParams(location.search);
-// ?demo: 松本城から常念岳方面を向いた状態を再現（長野県外でも表示確認できる）
+// ?demo: 松本城から常念岳方面を向いた状態を再現（その場にいなくても表示確認できる）
 if (Q.has("demo")) for (const [k, v] of Object.entries({ lat: 36.2386, lon: 137.9689, alt: 590, heading: 283, pitch: 3 }))
   if (!Q.has(k)) Q.set(k, v);
 const fixedPose = Q.has("heading") ? { az: +Q.get("heading"), el: +(Q.get("pitch") || 0) } : null;
@@ -276,7 +284,7 @@ function draw() {
     dbg.az = az; dbg.el = el;
     $("info").textContent = `向き ${az.toFixed(0)}°${pose.abs ? "" : "(相対値・北基準でない)"} 仰角 ${el.toFixed(0)}°` +
       ` | 半径内${dbg.peaks} 前方${dbg.front} 画面内${dbg.onScreen} 表示${dbg.shown}` +
-      (dbg.peaks === 0 ? " ※周辺に山データなし（収録は長野県のみ）" :
+      (dbg.peaks === 0 ? " ※周辺に山データなし" :
        dbg.front > 0 && dbg.onScreen === 0 ? " ※山が画面外。端末を水平に構えてください" : "");
   } else if (pos) {
     $("info").textContent = "方位センサーの値を待っています…（端末を動かしてください）";
