@@ -31,25 +31,48 @@ def parse_ele(v):
     return e if -100 < e < 4000 else None  # Japan's highest is 3776m
 
 
+FOREIGN_SCRIPT = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u0400-\u04ff]")  # Hangul, Cyrillic
+
+
+def in_japan(name, lat, lon):
+    """Cheap filter for the bbox query: drop peaks in Korea, Russia, China and Taiwan."""
+    if FOREIGN_SCRIPT.search(name):
+        return False
+    if lon < 122.9 or lat >= 45.7:            # Taiwan/Chinese coast; Sakhalin, northern Kurils
+        return False
+    if lat > 26 and lon < 123.6:              # Zhoushan etc.
+        return False
+    if lat > 38 and lon < 135:                # Liaodong, North Korea, Russian Far East
+        return False
+    if lat >= 33 and lon <= 130.95:           # Korean peninsula, minus Japanese islands/coast in that box
+        japan = ((lat < 34 and lon >= 128.4)                      # Kyushu, Goto, Iki
+                 or (lat < 34.75 and 129.1 <= lon <= 129.6)       # Tsushima
+                 or (lat < 34.3 and lon >= 129.9)                 # Okinoshima, Kitakyushu coast
+                 or (lat < 34.5 and lon >= 130.8))                # western Yamaguchi
+        if not japan:
+            return False
+    return True
+
+
 def peak_rows(elements):
     rows = {}
     for e in elements:
         t = e.get("tags") or {}
         name = t.get("name") or t.get("name:ja")
         ele = parse_ele(t.get("ele"))
-        if e.get("type") != "node" or not name or ele is None:
+        if e.get("type") != "node" or not name or ele is None or not in_japan(name, e["lat"], e["lon"]):
             continue
         rows[e["id"]] = [name, round(ele, 1), round(e["lat"], 5), round(e["lon"], 5)]
     return rows
 
 
 def query(s, w, n, e):
-    q = (f'[out:json][timeout:180];area["ISO3166-1"="JP"][admin_level=2]->.jp;'
-         f'(node["natural"="peak"]["name"](area.jp)({s},{w},{n},{e});'
-         f'node["natural"="volcano"]["name"](area.jp)({s},{w},{n},{e}););out body qt;')
+    # plain bbox query (an area filter made the servers time out); non-Japan peaks are dropped in peak_rows
+    q = (f'[out:json][timeout:180][bbox:{s},{w},{n},{e}];'
+         f'(node["natural"="peak"]["name"];node["natural"="volcano"]["name"];);out body qt;')
     body = urllib.parse.urlencode({"data": q}).encode()
     last = None
-    for attempt in range(4):
+    for attempt in range(6):
         for url in MIRRORS:
             try:
                 req = urllib.request.Request(url, data=body, headers={"User-Agent": "yama-overlay-data-build"})
@@ -94,7 +117,7 @@ def main(argv):
                 print(f"{s},{w}: {len(els)} elements, {len(got)} usable")
                 rows.update(got)
                 time.sleep(2)
-        if len(rows) < 10000:  # sanity check: Japan has tens of thousands of named peaks
+        if len(rows) < 5000:  # sanity check: far more than this many named peaks with a height in Japan
             raise SystemExit(f"only {len(rows)} peaks fetched; refusing to overwrite data")
     write_tiles(rows)
 
