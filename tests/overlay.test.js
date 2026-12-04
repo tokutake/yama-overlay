@@ -53,6 +53,13 @@ const SCENARIOS = [
   // 手持ちらしく、上向き8°・右に6°傾けた状態
   { name: 'android-portrait-tilted', input: 'android', w: 412, h: 915, dpr: 2.625, angle: 0, video: [1080, 1920], el: 8, roll: 6 },
   { name: 'iphone-landscape-tilted', input: 'ios',     w: 844, h: 390, dpr: 3,     angle: 90, video: [1920, 1080], el: -2, roll: -7 },
+  // 長野県外（全国データ）
+  { name: 'fuji-kawaguchiko-android', input: 'android', w: 412, h: 915, dpr: 2.625, angle: 0, video: [1080, 1920],
+    view: { lat: 35.5160, lon: 138.7560, alt: 840, az: 188, el: 8 } },   // 河口湖北岸 → 富士山
+  { name: 'daisetsu-asahikawa-iphone', input: 'ios', w: 844, h: 390, dpr: 3, angle: 90, video: [1920, 1080],
+    view: { lat: 43.7706, lon: 142.3650, alt: 120, az: 107, el: 2 } },   // 旭川 → 大雪山
+  { name: 'aso-kumamoto-android', input: 'android', w: 915, h: 412, dpr: 2.625, angle: 90, video: [1920, 1080],
+    view: { lat: 32.8031, lon: 130.7079, alt: 40, az: 76, el: 2 } },     // 熊本市 → 阿蘇
 ];
 
 function serve(root, port) {
