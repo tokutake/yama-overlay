@@ -13,19 +13,32 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: Install osmium
         run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
-      - name: Download Japan extract (Geofabrik, OpenStreetMap)
-        run: curl -fsSL --retry 5 --retry-delay 30 -o japan.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf && ls -lh japan.osm.pbf
-      - name: Extract peaks
+      - name: Download Japan extract and keep only peaks (OpenStreetMap)
         run: |
-          osmium tags-filter japan.osm.pbf n/natural=peak,volcano -o peaks.osm.pbf
-          osmium export -f geojsonseq -a type,id peaks.osm.pbf -o peaks.geojsonseq
+          get() {  # fail fast when a server is slow instead of hanging
+            curl -fL --retry 3 --retry-delay 20 --connect-timeout 30 --speed-limit 300000 --speed-time 90 \
+                 --max-time 1500 -sS -w "%{url_effective} %{size_download}B %{speed_download}B/s\n" -o "$2" "$1"
+          }
+          peaks() { osmium tags-filter -O "$1" n/natural=peak,volcano -o "$2" && rm -f "$1"; }
+          if get https://download.geofabrik.de/asia/japan-latest.osm.pbf japan.osm.pbf; then
+            peaks japan.osm.pbf peaks.osm.pbf
+          elif get https://download.openstreetmap.fr/extracts/asia/japan.osm.pbf japan.osm.pbf; then
+            peaks japan.osm.pbf peaks.osm.pbf
+          else  # smaller regional files
+            for r in hokkaido tohoku kanto chubu kansai chugoku shikoku kyushu; do
+              get https://download.geofabrik.de/asia/japan/$r-latest.osm.pbf $r.osm.pbf
+              peaks $r.osm.pbf peaks-$r.osm.pbf
+            done
+            osmium merge -O peaks-*.osm.pbf -o peaks.osm.pbf
+          fi
+          osmium export -O -f geojsonseq -a type,id peaks.osm.pbf -o peaks.geojsonseq
           wc -l peaks.geojsonseq
       - run: python tools/build_peaks.py --from-geojsonseq peaks.geojsonseq
       - name: Commit data
