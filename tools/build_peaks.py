@@ -4,6 +4,8 @@
 usage:
   build_peaks.py                     fetch all of Japan from the Overpass API (needs network)
   build_peaks.py --from-json F...    convert existing Overpass JSON files instead (offline)
+  build_peaks.py --from-geojsonseq F convert `osmium export -f geojsonseq -a type,id` output
+                                     (used by the GitHub Actions build from the Geofabrik Japan extract)
 
 Each tile file data/peaks/<lat>_<lon>.json holds [[name, ele_m, lat, lon], ...] for peaks whose
 floor(lat), floor(lon) is <lat>, <lon>. data/peaks/index.json lists the tiles and the counts.
@@ -104,9 +106,32 @@ def write_tiles(rows):
     print(f"{len(rows)} peaks in {len(tiles)} tiles -> {OUT}")
 
 
+def geojsonseq_elements(path):
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip("\x1e \r\n")
+            if not line:
+                continue
+            f = json.loads(line)
+            if f.get("geometry", {}).get("type") != "Point":
+                continue
+            p = dict(f.get("properties") or {})
+            lon, lat = f["geometry"]["coordinates"][:2]
+            yield {"type": p.pop("@type", "node"), "id": p.pop("@id", None) or (lat, lon), "lat": lat, "lon": lon, "tags": p}
+
+
+def check_count(rows):
+    if len(rows) < 5000:  # sanity check: far more than this many named peaks with a height in Japan
+        raise SystemExit(f"only {len(rows)} peaks found; refusing to overwrite data")
+
+
 def main(argv):
     rows = {}
-    if argv[:1] == ["--from-json"]:
+    if argv[:1] == ["--from-geojsonseq"]:
+        for f in argv[1:]:
+            rows.update(peak_rows(geojsonseq_elements(f)))
+        check_count(rows)
+    elif argv[:1] == ["--from-json"]:
         for f in argv[1:]:
             rows.update(peak_rows(json.load(open(f, encoding="utf-8"))["elements"]))
     else:
@@ -114,11 +139,10 @@ def main(argv):
             for w in range(LON0, LON1, STEP):
                 els = query(s, w, s + STEP, w + STEP)
                 got = peak_rows(els)
-                print(f"{s},{w}: {len(els)} elements, {len(got)} usable")
+                print(f"{s},{w}: {len(els)} elements, {len(got)} usable", flush=True)
                 rows.update(got)
                 time.sleep(2)
-        if len(rows) < 5000:  # sanity check: far more than this many named peaks with a height in Japan
-            raise SystemExit(f"only {len(rows)} peaks fetched; refusing to overwrite data")
+        check_count(rows)
     write_tiles(rows)
 
 

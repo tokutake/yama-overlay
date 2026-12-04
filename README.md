@@ -40,7 +40,7 @@
 
 ## 山データの更新
 
-`tools/build_peaks.py` が Overpass API から日本全国の山（名前と標高があるもの）を取得し、`data/peaks/` を作り直します。GitHub Actions の「Build peak data (Japan)」（`.github/workflows/build-peaks.yml`）を手動実行すると、取得してそのままコミットします。
+GitHub Actions の「Build peak data (Japan)」（`.github/workflows/build-peaks.yml`）を手動実行すると、Geofabrik の日本の OpenStreetMap データから山・火山（名前と標高があるもの）を osmium で抜き出し、`tools/build_peaks.py --from-geojsonseq` で `data/peaks/` を作り直してコミットします。`tools/build_peaks.py` を引数なしで実行すると Overpass API から直接取得することもできます（サーバーが混んでいると失敗します）。
 
 ## テスト
 
@@ -65,6 +65,7 @@ node tests/overlay.test.js [出力先]
 ## データ出典
 
 - 山名・座標・標高: © OpenStreetMap contributors（[ODbL](https://opendatacommons.org/licenses/odbl/)）
+- Geofabrik (OpenStreetMap extract): https://download.geofabrik.de/asia/japan.html
 - Overpass API: https://overpass-api.de/
 
 ## 今後の案

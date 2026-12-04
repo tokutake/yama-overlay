@@ -5,15 +5,28 @@ on:
     paths: [tools/build_peaks.py, .github/workflows/build-peaks.yml]
 permissions:
   contents: write
+concurrency:
+  group: build-peaks
+  cancel-in-progress: true
 jobs:
   build:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: python tools/build_peaks.py
+      - name: Install osmium
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Download Japan extract (Geofabrik, OpenStreetMap)
+        run: curl -fsSL --retry 5 --retry-delay 30 -o japan.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf && ls -lh japan.osm.pbf
+      - name: Extract peaks
+        run: |
+          osmium tags-filter japan.osm.pbf n/natural=peak,volcano -o peaks.osm.pbf
+          osmium export -f geojsonseq -a type,id peaks.osm.pbf -o peaks.geojsonseq
+          wc -l peaks.geojsonseq
+      - run: python tools/build_peaks.py --from-geojsonseq peaks.geojsonseq
       - name: Commit data
         run: |
           git config user.name "github-actions[bot]"
