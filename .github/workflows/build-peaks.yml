@@ -2,11 +2,12 @@ name: Build peak data (Japan)
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: [tools/build_peaks.py, .github/workflows/build-peaks.yml]
 permissions:
   contents: write
 concurrency:
-  group: build-peaks
+  group: build-peaks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
